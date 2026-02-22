@@ -4,7 +4,7 @@
  */
 import { Router } from 'express';
 import express from 'express';
-import { createCheckoutSession, webhookHandler } from './controllers';
+import { createCheckoutSession, webhookHandler, getCustomerOrders } from './controllers';
 
 export const webhookRouter = Router();
 export const apiRouter = Router();
@@ -19,3 +19,4 @@ apiRouter.post('/api/checkout',
     express.json(), // Parse normal JSON bodies here
     createCheckoutSession
 );
+apiRouter.get('/api/customer/:email/orders', getCustomerOrders);

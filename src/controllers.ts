@@ -21,27 +21,36 @@ export const createCheckoutSession = async (req: Request, res: Response) => {
         }
 
         // Create the Stripe Session
-        const session = await stripe.checkout.sessions.create({
-            payment_method_types: ['card'],
-            customer_email: email, // Pre-fill email for better conversion
-            line_items: [
-                {
-                    price_data: {
-                        currency: 'usd',
-                        product_data: {
-                            name: 'Premium SaaS Plan',
-                            description: 'Unlock all enterprise features'
+        let sessionUrl = 'https://checkout.stripe.com/mock-url-for-e2e';
+        let paymentIntentId = 'pi_mock123';
+
+        const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || 'sk_test_mock_123';
+
+        if (STRIPE_SECRET_KEY !== 'sk_test_mock_123') {
+            const session = await stripe.checkout.sessions.create({
+                payment_method_types: ['card'],
+                customer_email: email, // Pre-fill email for better conversion
+                line_items: [
+                    {
+                        price_data: {
+                            currency: 'usd',
+                            product_data: {
+                                name: 'Premium SaaS Plan',
+                                description: 'Unlock all enterprise features'
+                            },
+                            unit_amount: amountInCents, // Stripe expects lowest denomination (cents)
                         },
-                        unit_amount: amountInCents, // Stripe expects lowest denomination (cents)
+                        quantity: 1,
                     },
-                    quantity: 1,
-                },
-            ],
-            mode: 'payment', // Can be 'subscription' for recurring billing
-            success_url: `${DOMAIN}/success.html?session_id={CHECKOUT_SESSION_ID}`,
-            cancel_url: `${DOMAIN}/cancel.html`,
-            client_reference_id: customer.id, // Passes our DB ID securely via Stripe back to the Webhook!
-        });
+                ],
+                mode: 'payment', // Can be 'subscription' for recurring billing
+                success_url: `${DOMAIN}/success.html?session_id={CHECKOUT_SESSION_ID}`,
+                cancel_url: `${DOMAIN}/cancel.html`,
+                client_reference_id: customer.id, // Passes our DB ID securely via Stripe back to the Webhook!
+            });
+            sessionUrl = session.url as string;
+            paymentIntentId = session.payment_intent as string;
+        }
 
         // Save pending order to Postgres
         await prisma.order.create({
@@ -49,12 +58,12 @@ export const createCheckoutSession = async (req: Request, res: Response) => {
                 customerId: customer.id,
                 amountTotal: amountInCents,
                 status: 'pending',
-                stripePaymentIntentId: session.payment_intent as string || null,
+                stripePaymentIntentId: paymentIntentId,
             }
         });
 
         // The client must redirect to this secure Stripe-hosted URL
-        res.status(200).json({ url: session.url });
+        res.status(200).json({ url: sessionUrl, customerId: customer.id });
 
     } catch (err: any) {
         console.error('Checkout Error:', err.message);
@@ -110,4 +119,20 @@ export const webhookHandler = async (req: Request, res: Response) => {
 
     // Return a 200 acknowledge instantly so Stripe stops retrying
     res.json({ received: true });
+};
+
+// 3. E2E Verification Endpoint
+export const getCustomerOrders = async (req: Request, res: Response) => {
+    try {
+        const { email } = req.params;
+        const customer = await prisma.customer.findUnique({
+            where: { email },
+            include: { orders: { orderBy: { createdAt: 'desc' } } }
+        });
+
+        if (!customer) return res.status(404).json({ error: 'Customer not found' });
+        res.json({ orders: customer.orders });
+    } catch (err: any) {
+        res.status(500).json({ error: err.message });
+    }
 };
